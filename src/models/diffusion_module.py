@@ -8,6 +8,8 @@ import torch
 from lightning import LightningModule
 from torchmetrics import MinMetric, MeanMetric
 
+from src.common.physical_constraints import physical_loss
+
 from src.models.score.frame import FrameDiffuser
 from src.models.loss import ScoreMatchingLoss
 from src.common.rigid_utils import Rigid
@@ -148,7 +150,24 @@ class DiffusionLitModule(LightningModule):
         
         # calculate losses
         loss, loss_bd = self.loss(out, batch, _return_breakdown=True)
+
+        # === Sandra: Method 1 - constraint-regularized fine-tuning (SKELETON ONLY) ===
+        # TODO: convert predicted rigids to backbone coordinates
+        # atom37 = compute_backbone(out['rigids'], out['psi'], aatype=batch['aatype'])[0]  # [B, L, 37, 3]
+        # ca_pos = atom37[..., 1, :]  # TODO: confirm CA index convention
+        #
+        # TODO: compute physical constraint loss (clashes, continuity, Rg prior)
+        # phys = physical_loss(ca_pos=ca_pos, atom_pos=atom37, weights=self.hparams.loss.phys_weights)
+        #
+        # TODO: add to diffusion objective
+        # loss = loss + self.hparams.loss.phys_lambda * phys
+        # loss_bd["phys_loss"] = phys.detach()
+        # ======================================================================
+
         return loss, loss_bd
+    
+
+
 
     def training_step(
         self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int
@@ -326,6 +345,21 @@ class DiffusionLitModule(LightningModule):
                             noise_scale=noise_scale,
                             probability_flow=probability_flow,
                         )   # Rigid object
+                        # === Sandra: Method 2 - constraint-guided sampling (SKELETON ONLY) ===
+                        # NOTE: current sampling runs under torch.no_grad(), so we will later
+                        # locally enable gradients for this step.
+
+                        # TODO Option A (fast approximation using translations as backbone proxy)
+                        # ca_proxy = rigids_pred.get_trans()  # [B, L, 3]
+                        # score = physical_loss(ca_pos=ca_proxy, atom_pos=None,
+                        #                       weights=self.hparams.inference.guidance_weights)
+
+                        # TODO: apply gradient guidance step
+                        # grad = torch.autograd.grad(score, ca_proxy)[0]
+                        # ca_proxy = ca_proxy - self.hparams.inference.guidance_eta * grad
+                        # rigids_pred = Rigid(rigids_pred.get_rots(), ca_proxy)
+
+                        # ======================================================================
                         # update rigids_t as tensor_7
                         _feats['rigids_t'] = rigids_pred.to_tensor_7()   
                     
